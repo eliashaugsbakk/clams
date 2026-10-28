@@ -26,10 +26,12 @@ public class AppContext implements AutoCloseable {
   private final AuthService authService;
   private final PageCache pageCache;
   private final RssController rssController;
+  private final String siteUrl;
 
   public AppContext() {
     AppConfig appConfig = new AppConfig();
     appConfig.loadConfig();
+    this.siteUrl = appConfig.getSiteUrl();
     String dbUrl = Path.of(appConfig.getStorageLocation()).resolve("clams.db").toString();
 
     this.dbManager = new SqliteManager(dbUrl);
@@ -40,12 +42,12 @@ public class AppContext implements AutoCloseable {
     ProjectsRepo projectsRepo = new ProjectsRepoSqlite(dbManager);
     SlugService slugService = new SlugService(postsRepo);
 
-    this.postsController = new PostsController(dbManager);
+    this.postsController = new PostsController(dbManager, siteUrl);
     // BEGIN LLM EDIT: Wire the public summary RSS controller to the post repository and site URL.
-    this.rssController = new RssController(postsRepo, appConfig.getSiteUrl());
+    this.rssController = new RssController(postsRepo, siteUrl);
     // END LLM EDIT
     this.mediaController = new MediaController(mediaRepo, postsRepo, appConfig);
-    this.projectController = new ProjectController(projectsRepo);
+    this.projectController = new ProjectController(projectsRepo, siteUrl);
     this.postController = new PostController(postsRepo, slugService);
     this.authService = new AuthService(appConfig);
     this.pageCache = new PageCache(15);
@@ -58,6 +60,7 @@ public class AppContext implements AutoCloseable {
   public AuthService getAuthService() { return authService; }
   public PageCache pageCache() { return pageCache; }
   public RssController getRssController() { return rssController; }
+  public String getSiteUrl() { return siteUrl; }
 
   @Override
   public void close() {

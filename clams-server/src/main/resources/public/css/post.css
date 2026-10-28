@@ -196,6 +196,16 @@ blockquote {
         line-height: 1.5;
     }
 
+    .main-container p.print-source {
+        margin-top: 2rem;
+        padding-top: 0.5rem;
+        border-top: 1px solid #ccc;
+        color: #000;
+        font-size: 9pt;
+        opacity: 1;
+        text-align: left;
+    }
+
     .post-content * {
         color: #000 !important;
     }

@@ -48,6 +48,10 @@ public final class ErrorResponses {
   }
 
   private static void render(Context ctx, int status, String message) {
+    render(ctx, status, message, "");
+  }
+
+  public static void render(Context ctx, int status, String message, String siteUrl) {
     ctx.status(status);
     if (ctx.path().startsWith("/api")) {
       ctx.json(Map.of(
@@ -58,13 +62,13 @@ public final class ErrorResponses {
       return;
     }
 
-    ctx.render("templates/404.html", Map.of(
+    ctx.render("templates/404.html", TemplateData.withSiteUrl(ctx, siteUrl, Map.of(
         "page_title", status + " - Error",
         "page_css", "404",
         "error_code", status,
         "error_title", errorName(status),
         "error_message", message
-    ));
+    )));
   }
 
   private static String errorName(int status) {

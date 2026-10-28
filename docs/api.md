@@ -47,11 +47,14 @@ Invalid payloads return `400 Bad Request`; missing resources return `404 Not
 Found`; unsupported media formats return `415 Unsupported Media Type`.
 
 The server can set `site_url` in `~/.config/clams/clams.properties` to the
-public origin used in generated links:
+public origin used in the RSS feed, site footer, and printed post attribution:
 
 ```properties
 site_url=https://example.com
 ```
+
+If `site_url` is blank, the server uses the origin of the current request for
+these links.
 
 ## Posts
 

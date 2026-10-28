@@ -11,6 +11,7 @@ import static io.javalin.apibuilder.ApiBuilder.put;
 import io.javalin.apibuilder.EndpointGroup;
 import java.util.Map;
 import no.eliashaugsbakk.clams.server.utils.ErrorResponses;
+import no.eliashaugsbakk.clams.server.utils.TemplateData;
 
 // BEGIN LLM EDIT: Documented the public media and authenticated post route changes.
 /**
@@ -82,7 +83,8 @@ public class AppRoutes implements EndpointGroup {
 
     get("/", ctx -> ctx.redirect("/home"));
     get("/home", ctx -> ctx.render("templates/home.html",
-        Map.of("page_title", "Elias Haugsbakk", "page_css", "home")));
+        TemplateData.withSiteUrl(ctx, appContext.getSiteUrl(),
+            Map.of("page_title", "Elias Haugsbakk", "page_css", "home"))));
 
     path("posts", () -> {
       get(appContext.getPostsController()::handleGetPosts);

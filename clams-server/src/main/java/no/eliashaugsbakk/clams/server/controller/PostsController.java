@@ -17,6 +17,7 @@ import no.eliashaugsbakk.clams.server.repository.PostsRepoSqlite;
 import no.eliashaugsbakk.clams.server.repository.SqliteManager;
 import no.eliashaugsbakk.clams.server.service.PostsSearchService;
 import no.eliashaugsbakk.clams.server.utils.MarkdownConverter;
+import no.eliashaugsbakk.clams.server.utils.TemplateData;
 
 // BEGIN LLM EDIT: Documented the new authenticated post read handlers.
 
@@ -35,15 +36,17 @@ public class PostsController {
 
   private final PostsRepo postsRepo;
   private final PostsSearchService postsSearchService;
+  private final String siteUrl;
 
 
   public record PostItem(long id, String title, String slug, String summary, String formattedDate,
                          int year) {
   }
 
-  public PostsController(SqliteManager sqliteManager) {
+  public PostsController(SqliteManager sqliteManager, String siteUrl) {
     this.postsRepo = new PostsRepoSqlite(sqliteManager);
     this.postsSearchService = new PostsSearchService(postsRepo);
+    this.siteUrl = siteUrl;
   }
 
   // BEGIN LLM EDIT: Added authenticated post metadata retrieval for CLI selection workflows.
@@ -54,10 +57,8 @@ public class PostsController {
 
   // BEGIN LLM EDIT: Added authenticated full-post retrieval and stable API not-found responses.
   public void handleGetPostApi(Context ctx) {
-    postsRepo.getPost(parseId(ctx)).ifPresentOrElse(ctx::json, () -> {
-      ctx.status(404)
-          .json(Map.of("error", "Not Found", "message", "Post not found.", "status", 404));
-    });
+    postsRepo.getPost(parseId(ctx)).ifPresentOrElse(ctx::json, () -> ctx.status(404)
+        .json(Map.of("error", "Not Found", "message", "Post not found.", "status", 404)));
   }
   // END LLM EDIT
 
@@ -85,10 +86,11 @@ public class PostsController {
     String formattedDate = post.publishedAt().atZone(OSLO_ZONE).format(DATE_FORMATTER);
 
     ctx.render("templates/post.html",
-        Map.of("page_title", post.title() + " -- Elias Haugsbakk", "page_css", "post",
-            "published_date", formattedDate, "author", "av Elias Haugsbakk", "content",
-            MarkdownConverter.convertToHtml(post.content()), "back_to_index",
-            "<a href=\"/posts/\">tilbake til alle innlegg</a>"));
+        TemplateData.withSiteUrl(ctx, siteUrl,
+            Map.of("page_title", post.title() + " -- Elias Haugsbakk", "page_css", "post",
+                "published_date", formattedDate, "author", "av Elias Haugsbakk", "content",
+                MarkdownConverter.convertToHtml(post.content()), "back_to_index",
+                "<a href=\"/posts/\">tilbake til alle innlegg</a>")));
   }
 
   public void handleGetPosts(Context ctx) {
@@ -115,8 +117,9 @@ public class PostsController {
                 post.publishedAt().atZone(OSLO_ZONE).getYear())).toList()));
 
     ctx.render("templates/posts.html",
-        Map.of("page_title", "Blog", "page_css", "posts", "posts_by_year", postItemsByYear,
-            "search_value", ""));
+        TemplateData.withSiteUrl(ctx, siteUrl,
+            Map.of("page_title", "Blog", "page_css", "posts", "posts_by_year", postItemsByYear,
+                "search_value", "")));
   }
 
   private void handleSearch(Context ctx, String searchTerm) {
@@ -132,8 +135,10 @@ public class PostsController {
                 post.publishedAt().atZone(OSLO_ZONE).getYear())).toList();
 
     ctx.render("templates/posts-search.html",
-        Map.of("page_title", "Search Results -- Elias Haugsbakk", "page_css", "posts",
-            "search_term", query, "results", resultItems, "results_count", resultItems.size()));
+        TemplateData.withSiteUrl(ctx, siteUrl,
+            Map.of("page_title", "Search Results -- Elias Haugsbakk", "page_css", "posts",
+                "search_term", query, "results", resultItems, "results_count",
+                resultItems.size())));
   }
 
   private long parseId(Context ctx) {

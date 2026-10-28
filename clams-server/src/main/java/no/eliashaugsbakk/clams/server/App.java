@@ -32,34 +32,41 @@ public class App {
             mapper.findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)));
 
         // BEGIN LLM EDIT: Use one content-aware error response policy for all common statuses.
-        config.routes.error(400, ctx -> ErrorResponses.badRequest(ctx, "The request could not be understood."));
-        config.routes.error(401, ctx -> ErrorResponses.unauthorized(ctx, "Authentication is required."));
-        config.routes.error(403, ctx -> ErrorResponses.forbidden(ctx, "You are not allowed to access this resource."));
-        config.routes.error(404, ctx -> ErrorResponses.notFound(ctx, "The requested resource was not found."));
-        config.routes.error(409, ctx -> ErrorResponses.conflict(ctx, "The request conflicts with existing data."));
-        config.routes.error(415, ctx -> ErrorResponses.unsupportedMediaType(ctx,
-            "The request media type is not supported."));
-        config.routes.error(413, ctx -> ErrorResponses.payloadTooLarge(ctx,
-            "The request payload is too large."));
-        config.routes.error(500, ctx -> ErrorResponses.serverError(ctx, "An unexpected server error occurred."));
+        config.routes.error(400, ctx -> ErrorResponses.render(ctx, 400,
+            "The request could not be understood.", context.getSiteUrl()));
+        config.routes.error(401, ctx -> ErrorResponses.render(ctx, 401,
+            "Authentication is required.", context.getSiteUrl()));
+        config.routes.error(403, ctx -> ErrorResponses.render(ctx, 403,
+            "You are not allowed to access this resource.", context.getSiteUrl()));
+        config.routes.error(404, ctx -> ErrorResponses.render(ctx, 404,
+            "The requested resource was not found.", context.getSiteUrl()));
+        config.routes.error(409, ctx -> ErrorResponses.render(ctx, 409,
+            "The request conflicts with existing data.", context.getSiteUrl()));
+        config.routes.error(415, ctx -> ErrorResponses.render(ctx, 415,
+            "The request media type is not supported.", context.getSiteUrl()));
+        config.routes.error(413, ctx -> ErrorResponses.render(ctx, 413,
+            "The request payload is too large.", context.getSiteUrl()));
+        config.routes.error(500, ctx -> ErrorResponses.render(ctx, 500,
+            "An unexpected server error occurred.", context.getSiteUrl()));
         // END LLM EDIT
 
         config.routes.exception(UnrecognizedPropertyException.class,
-            (e, ctx) -> ErrorResponses.badRequest(ctx,
-                "Unrecognized property: '" + e.getPropertyName() + "'"));
+            (e, ctx) -> ErrorResponses.render(ctx, 400,
+                "Unrecognized property: '" + e.getPropertyName() + "'", context.getSiteUrl()));
 
         // BEGIN LLM EDIT: Normalize validation and conflict exceptions through the shared responder.
         config.routes.exception(BadRequestResponse.class,
-            (e, ctx) -> ErrorResponses.badRequest(ctx, e.getMessage()));
+            (e, ctx) -> ErrorResponses.render(ctx, 400, e.getMessage(), context.getSiteUrl()));
         config.routes.exception(ConflictResponse.class,
-            (e, ctx) -> ErrorResponses.conflict(ctx, e.getMessage()));
+            (e, ctx) -> ErrorResponses.render(ctx, 409, e.getMessage(), context.getSiteUrl()));
         config.routes.exception(NotFoundResponse.class,
-            (e, ctx) -> ErrorResponses.notFound(ctx, e.getMessage()));
+            (e, ctx) -> ErrorResponses.render(ctx, 404, e.getMessage(), context.getSiteUrl()));
         // END LLM EDIT
 
         config.routes.exception(Exception.class, (e, ctx) -> {
           log.error("Unhandled error on {} {}", ctx.method(), ctx.path(), e);
-          ErrorResponses.serverError(ctx, "An unexpected server error occurred.");
+          ErrorResponses.render(ctx, 500, "An unexpected server error occurred.",
+              context.getSiteUrl());
         });
 
         config.routes.apiBuilder(new AppRoutes(context));

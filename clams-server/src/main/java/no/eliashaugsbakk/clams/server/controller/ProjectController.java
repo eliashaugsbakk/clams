@@ -9,6 +9,7 @@ import no.eliashaugsbakk.clams.server.model.Project;
 import no.eliashaugsbakk.clams.server.repository.ProjectsRepo;
 import no.eliashaugsbakk.clams.server.utils.ApiValidation;
 import no.eliashaugsbakk.clams.server.utils.ErrorResponses;
+import no.eliashaugsbakk.clams.server.utils.TemplateData;
 
 // BEGIN LLM EDIT: Added stable validation constraints for project API payloads.
 /**
@@ -19,17 +20,19 @@ import no.eliashaugsbakk.clams.server.utils.ErrorResponses;
 // END LLM EDIT
 public class ProjectController {
   private final ProjectsRepo projectsRepo;
+  private final String siteUrl;
 
-  public ProjectController(ProjectsRepo projectsRepo) {
+  public ProjectController(ProjectsRepo projectsRepo, String siteUrl) {
     this.projectsRepo = projectsRepo;
+    this.siteUrl = siteUrl;
   }
 
   public void handleGetProjects(Context ctx) {
     List<Project> allProjects = projectsRepo.getAllProjects();
-    ctx.render("templates/projects.html", Map.of(
+    ctx.render("templates/projects.html", TemplateData.withSiteUrl(ctx, siteUrl, Map.of(
         "page_title", "Prosjekter",
         "page_css", "projects",
-        "projects", allProjects));
+        "projects", allProjects)));
   }
 
   public void handleGetProjectsApi(Context ctx) {
