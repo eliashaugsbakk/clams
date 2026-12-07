@@ -293,4 +293,21 @@ blockquote {
         border: 0;
         break-inside: avoid-page;
     }
+
+    .post-content figcaption {
+        background: transparent;
+        border: 0;
+    }
+
+    .post-content video {
+        display: none !important;
+    }
+
+    .post-content figure:has(video)::before {
+        content: "Video utelatt fra utskrift.";
+        display: block;
+        margin-bottom: 0.25em;
+        font-size: 9pt;
+        font-style: italic;
+    }
 }
