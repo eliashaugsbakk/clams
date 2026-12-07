@@ -10,15 +10,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import no.eliashaugsbakk.clams.server.config.AppConfig;
 import no.eliashaugsbakk.clams.server.model.ImageMetaData;
+import no.eliashaugsbakk.clams.server.model.MediaFormat;
 import no.eliashaugsbakk.clams.server.repository.MediaRepo;
 import no.eliashaugsbakk.clams.server.repository.PostsRepo;
 import no.eliashaugsbakk.clams.server.utils.ErrorResponses;
-import org.apache.commons.imaging.ImageFormat;
-import org.apache.commons.imaging.ImageFormats;
 import org.apache.commons.imaging.ImageInfo;
 import org.apache.commons.imaging.Imaging;
 
@@ -80,12 +78,13 @@ public class MediaController {
             "Image is larger than 5 MiB; consider compressing it when practical.");
       }
 
+      MediaFormat format;
       try (ByteArrayInputStream bais = new ByteArrayInputStream(imageBytes)) {
         ImageInfo info = Imaging.getImageInfo(bais, file.filename());
-        ImageFormat format = info.getFormat();
+        format = MediaFormat.fromImageFormat(info.getFormat()).orElse(null);
 
-        if (format != ImageFormats.JPEG) {
-          ErrorResponses.unsupportedMediaType(ctx, "Unsupported format: only jpeg allowed.");
+        if (format == null) {
+          ErrorResponses.unsupportedMediaType(ctx, "Unsupported image format.");
           return;
         }
 
@@ -98,7 +97,7 @@ public class MediaController {
       // BEGIN LLM EDIT: Use one timestamp for both persisted metadata and the upload response.
       Instant uploadedAt = Instant.now();
       UUID generatedUuid = saveToStorage(
-          imageBytes, file.filename(), file.contentType(), uploadedAt);
+          imageBytes, file.filename(), format, uploadedAt);
       // END LLM EDIT
 
       // BEGIN LLM EDIT: Return the public image route and stored metadata in one response.
@@ -106,7 +105,7 @@ public class MediaController {
           generatedUuid,
           "/media/" + generatedUuid,
           file.filename(),
-          file.contentType(),
+          format.mimeType(),
           uploadedAt.toString()));
       // END LLM EDIT
     } catch (PayloadTooLargeException e) {
@@ -141,15 +140,17 @@ public class MediaController {
   // END LLM EDIT
 
   private UUID saveToStorage(
-      byte[] bytes, String originalFilename, String contentType, Instant uploadedAt)
+      byte[] bytes, String originalFilename, MediaFormat format, Instant uploadedAt)
       throws IOException {
     UUID uuid = UUID.randomUUID();
-    Path path = Path.of(appConfig.getStorageLocation(), "images", uuid + ".jpeg");
+    Path path = Path.of(
+        appConfig.getStorageLocation(), "images", uuid + "." + format.fileExtension());
     Files.createDirectories(path.getParent());
     Files.write(path, bytes);
 
     try {
-      mediaRepo.addImage(new ImageMetaData(uuid, originalFilename, contentType, uploadedAt));
+      mediaRepo.addImage(new ImageMetaData(
+          uuid, originalFilename, format.mimeType(), uploadedAt));
       return uuid;
     } catch (Exception e) {
       Files.deleteIfExists(path);
@@ -179,10 +180,12 @@ public class MediaController {
       return;
     }
 
-    Path path = Path.of(appConfig.getStorageLocation(), "images", uuid + ".jpeg");
+    MediaFormat format = MediaFormat.JPEG;
+    Path path = Path.of(
+        appConfig.getStorageLocation(), "images", uuid + "." + format.fileExtension());
 
     if (Files.exists(path)) {
-      ctx.contentType("image/jpeg");
+      ctx.contentType(format.mimeType());
 
       try {
         ctx.result(Files.newInputStream(path));
@@ -227,7 +230,10 @@ public class MediaController {
     }
     // END LLM EDIT
 
-    Path path = Path.of(appConfig.getStorageLocation(), "images", uuid + ".jpeg");
+    Path path = Path.of(
+        appConfig.getStorageLocation(),
+        "images",
+        uuid + "." + MediaFormat.JPEG.fileExtension());
     if (mediaRepo.getImage(uuid).isEmpty()) {
       ErrorResponses.notFound(ctx, "Image not found.");
       return;

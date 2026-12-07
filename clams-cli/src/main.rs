@@ -7,6 +7,7 @@ mod blog;
 mod client;
 mod config;
 mod file_io;
+mod media_format;
 mod projects;
 
 use clap::{Parser, Subcommand};
@@ -222,13 +223,13 @@ fn images_menu(client: &client::ApiClient) -> Result<(), Box<dyn std::error::Err
     {
         0 => {
             let path = Input::<String>::new()
-                .with_prompt("JPEG image path")
+                .with_prompt("Image path")
                 .interact_text()?;
             upload_image(client, &path)?;
         }
         1 => {
             let directory = Input::<String>::new()
-                .with_prompt("JPEG image directory")
+                .with_prompt("Image directory")
                 .interact_text()?;
             upload_image_directory(client, &directory)?;
         }

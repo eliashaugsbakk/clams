@@ -1,11 +1,12 @@
 //! Authenticated HTTP client for the Clams server API.
 //!
 //! Disclaimer: Written by an LLM. This file implements authenticated blocking HTTP,
-//! JSON API calls, multipart JPEG uploads, and response models for the CLI.
+//! JSON API calls, multipart media uploads, and response models for the CLI.
 
 use crate::config::Config;
-use reqwest::blocking::{multipart, Client};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use crate::media_format::MediaFormat;
+use reqwest::blocking::{Client, multipart};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, path::Path};
 
 // BEGIN LLM EDIT: Preserve structured API error messages in CLI failures.
@@ -153,6 +154,7 @@ impl ApiClient {
 
     pub fn upload_image(&self, path: &Path) -> Result<UploadResponse, Box<dyn std::error::Error>> {
         let bytes = fs::read(path)?;
+        let format = MediaFormat::from_path(path).ok_or("Unsupported image format")?;
         let part = multipart::Part::bytes(bytes)
             .file_name(
                 path.file_name()
@@ -160,7 +162,7 @@ impl ApiClient {
                     .to_string_lossy()
                     .to_string(),
             )
-            .mime_str("image/jpeg")?;
+            .mime_str(format.mime_type())?;
         let form = multipart::Form::new().part("image", part);
         let response = self
             .request(
