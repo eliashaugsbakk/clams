@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::media_format::MediaFormat;
 use reqwest::blocking::{Client, multipart};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fs, path::Path};
+use std::{fs::File, path::Path};
 
 // BEGIN LLM EDIT: Preserve structured API error messages in CLI failures.
 #[derive(Debug, Deserialize)]
@@ -153,9 +153,10 @@ impl ApiClient {
     }
 
     pub fn upload_image(&self, path: &Path) -> Result<UploadResponse, Box<dyn std::error::Error>> {
-        let bytes = fs::read(path)?;
         let format = MediaFormat::from_path(path).ok_or("Unsupported image format")?;
-        let part = multipart::Part::bytes(bytes)
+        let file = File::open(path)?;
+        let file_size = file.metadata()?.len();
+        let part = multipart::Part::reader_with_length(file, file_size)
             .file_name(
                 path.file_name()
                     .ok_or("Image has no filename")?

@@ -2,12 +2,13 @@ package no.eliashaugsbakk.clams.server.controller;
 
 import io.javalin.http.Context;
 import io.javalin.http.UploadedFile;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -33,6 +34,7 @@ public class MediaController {
   private static final long IMAGE_WARNING_BYTES = 5L * 1024 * 1024;
   private static final long IMAGE_MAX_BYTES = 20L * 1024 * 1024;
   private static final long REQUEST_MAX_BYTES = 22L * 1024 * 1024;
+  private static final int UPLOAD_BUFFER_BYTES = 64 * 1024;
   // END LLM EDIT
 
   private final MediaRepo mediaRepo;
@@ -52,13 +54,6 @@ public class MediaController {
   // END LLM EDIT
 
   public void handlePostMedia(Context ctx) {
-    UploadedFile file = ctx.uploadedFile("image");
-
-    if (file == null) {
-      ErrorResponses.badRequest(ctx, "Missing image file payload.");
-      return;
-    }
-
     String contentLength = ctx.header("Content-Length");
     if (contentLength != null) {
       try {
@@ -71,43 +66,61 @@ public class MediaController {
       }
     }
 
-    try (InputStream is = file.content()) {
-      byte[] imageBytes = readAtMost(is, IMAGE_MAX_BYTES);
-      if (imageBytes.length > IMAGE_WARNING_BYTES) {
-        ctx.header("X-Clams-Warning",
-            "Image is larger than 5 MiB; consider compressing it when practical.");
-      }
+    UploadedFile file = ctx.uploadedFile("image");
+    if (file == null) {
+      ErrorResponses.badRequest(ctx, "Missing image file payload.");
+      return;
+    }
 
-      MediaFormat format;
-      try (ByteArrayInputStream bais = new ByteArrayInputStream(imageBytes)) {
-        ImageInfo info = Imaging.getImageInfo(bais, file.filename());
-        format = MediaFormat.fromImageFormat(info.getFormat()).orElse(null);
-
-        if (format == null) {
-          ErrorResponses.unsupportedMediaType(ctx, "Unsupported image format.");
-          return;
+    Path mediaDirectory = Path.of(appConfig.getStorageLocation(), "images");
+    try {
+      Files.createDirectories(mediaDirectory);
+      Path temporaryFile = Files.createTempFile(mediaDirectory, ".upload-", ".tmp");
+      try {
+        long imageSize;
+        try (InputStream input = file.content();
+             OutputStream output = Files.newOutputStream(temporaryFile)) {
+          imageSize = copyAtMost(input, output, IMAGE_MAX_BYTES);
         }
 
-        if (info.getWidth() > 2000 || info.getHeight() > 2000) {
-          ErrorResponses.badRequest(ctx, "Image dimensions are too large: max allowed 2000x2000");
-          return;
+        if (imageSize > IMAGE_WARNING_BYTES) {
+          ctx.header("X-Clams-Warning",
+              "Image is larger than 5 MiB; consider compressing it when practical.");
         }
+
+        MediaFormat format;
+        try (InputStream imageStream = Files.newInputStream(temporaryFile)) {
+          ImageInfo info = Imaging.getImageInfo(imageStream, file.filename());
+          var detectedFormat = MediaFormat.fromImageFormat(info.getFormat());
+
+          if (detectedFormat.isEmpty()) {
+            ErrorResponses.unsupportedMediaType(ctx, "Unsupported image format.");
+            return;
+          }
+
+          format = detectedFormat.get();
+          if (info.getWidth() > 2000 || info.getHeight() > 2000) {
+            ErrorResponses.badRequest(ctx, "Image dimensions are too large: max allowed 2000x2000");
+            return;
+          }
+        }
+
+        // BEGIN LLM EDIT: Use one timestamp for both persisted metadata and the upload response.
+        Instant uploadedAt = Instant.now();
+        UUID generatedUuid = saveToStorage(temporaryFile, file.filename(), format, uploadedAt);
+        // END LLM EDIT
+
+        // BEGIN LLM EDIT: Return the public image route and stored metadata in one response.
+        ctx.status(201).json(new ImageUploadResponse(
+            generatedUuid,
+            "/media/" + generatedUuid,
+            file.filename(),
+            format.mimeType(),
+            uploadedAt.toString()));
+        // END LLM EDIT
+      } finally {
+        Files.deleteIfExists(temporaryFile);
       }
-
-      // BEGIN LLM EDIT: Use one timestamp for both persisted metadata and the upload response.
-      Instant uploadedAt = Instant.now();
-      UUID generatedUuid = saveToStorage(
-          imageBytes, file.filename(), format, uploadedAt);
-      // END LLM EDIT
-
-      // BEGIN LLM EDIT: Return the public image route and stored metadata in one response.
-      ctx.status(201).json(new ImageUploadResponse(
-          generatedUuid,
-          "/media/" + generatedUuid,
-          file.filename(),
-          format.mimeType(),
-          uploadedAt.toString()));
-      // END LLM EDIT
     } catch (PayloadTooLargeException e) {
       ErrorResponses.payloadTooLarge(ctx, "Images must be no larger than 20 MiB.");
     } catch (StorageFailureException e) {
@@ -119,20 +132,20 @@ public class MediaController {
     }
   }
 
-  // BEGIN LLM EDIT: Bound image buffering so oversized bodies cannot consume unbounded memory.
-  private static byte[] readAtMost(InputStream input, long maximumBytes) throws IOException {
-    ByteArrayOutputStream output = new ByteArrayOutputStream();
-    byte[] buffer = new byte[8192];
+  // BEGIN LLM EDIT: Bound upload memory and size while copying the request stream to disk.
+  static long copyAtMost(
+      InputStream input, OutputStream output, long maximumBytes) throws IOException {
+    byte[] buffer = new byte[UPLOAD_BUFFER_BYTES];
     long total = 0;
     int read;
     while ((read = input.read(buffer)) != -1) {
-      total += read;
-      if (total > maximumBytes) {
+      if (read > maximumBytes - total) {
         throw new PayloadTooLargeException();
       }
       output.write(buffer, 0, read);
+      total += read;
     }
-    return output.toByteArray();
+    return total;
   }
 
   private static final class PayloadTooLargeException extends IOException {
@@ -140,13 +153,16 @@ public class MediaController {
   // END LLM EDIT
 
   private UUID saveToStorage(
-      byte[] bytes, String originalFilename, MediaFormat format, Instant uploadedAt)
+      Path temporaryFile, String originalFilename, MediaFormat format, Instant uploadedAt)
       throws IOException {
     UUID uuid = UUID.randomUUID();
     Path path = Path.of(
         appConfig.getStorageLocation(), "images", uuid + "." + format.fileExtension());
-    Files.createDirectories(path.getParent());
-    Files.write(path, bytes);
+    try {
+      Files.move(temporaryFile, path, StandardCopyOption.ATOMIC_MOVE);
+    } catch (AtomicMoveNotSupportedException e) {
+      Files.move(temporaryFile, path);
+    }
 
     try {
       mediaRepo.addImage(new ImageMetaData(
