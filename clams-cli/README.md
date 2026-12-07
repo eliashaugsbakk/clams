@@ -8,7 +8,7 @@
 > appropriate precautions, test changes safely, and keep backups.
 
 `clams-cli` is a Linux-oriented Rust command-line client for the Clams CMS.
-It uploads and edits blog posts, manages projects, and lists reusable images.
+It uploads and edits blog posts, manages projects, and lists reusable media.
 
 ## Build and configure
 
@@ -59,29 +59,42 @@ clams-cli blog delete 12
 clams-cli project add
 clams-cli project edit 12
 clams-cli project remove 12
-clams-cli images
-clams-cli images upload ./content/diagram.jpeg
-clams-cli images upload-dir ./content/images/
+clams-cli media
+clams-cli media upload ./content/diagram.jpeg
+clams-cli media upload ./content/clip.mp4
+clams-cli media upload-dir ./content/media/
 clams-cli config
 ```
 
 A blog directory must contain exactly one `.md` file and may contain `.jpeg`
-images. Images are validated against the server's 2000x2000 pixel limit,
+images and `.mp4` videos. JPEGs are validated against the server's 3840-pixel
+per-dimension and 20 MiB limits; MP4 files are limited to 250 MiB. Media files are
 uploaded individually, and their filename references are replaced in the
-Markdown with public `/media/<uuid>` URLs. The Markdown file is updated locally
-after each successful upload. When editing an existing post, the CLI fetches
-its current publication timestamp and uses it as the default; entering a
-different ISO-8601 timestamp changes the public publication date.
+Markdown (including raw HTML media attributes) with public `/media/<uuid>`
+URLs. After all media uploads succeed, the CLI writes the updated Markdown
+locally. If an upload fails partway through, earlier files may already be on the
+server while the Markdown remains unchanged.
+
+Media files still present in the blog directory are uploaded again on each
+post upload or edit, even if their Markdown references already contain
+`/media/<uuid>` URLs. To edit a post without re-uploading its media, keep those
+URLs and remove the already-uploaded files from the directory.
+
+When editing an existing post, the CLI fetches its current publication
+timestamp and uses it as the default; entering a different ISO-8601 timestamp
+changes the public publication date.
+
+The `images` command remains as an alias for `media`.
 
 Running `clams-cli` without arguments provides the common operations through an
-interactive menu organized into Blog posts, Projects, Images, and
+interactive menu organized into Blog posts, Projects, Media, and
 Configuration sections. Project edit and removal show a list of projects and
 let you select one by name instead of requiring you to look up its numeric ID.
-The Images section can upload a standalone JPEG or list existing images.
-`images upload-dir` validates every non-recursive `.jpeg` file in a directory
-before uploading any of them, then uploads them sequentially and reports each
-result. A network failure stops the batch and reports the files already
-uploaded.
+The Media section can upload a standalone file or list existing media.
+`media upload-dir` validates every supported non-recursive media file in a
+directory before uploading any of them, then uploads them sequentially and
+reports each result. A network failure stops the batch and reports the files
+already uploaded.
 `-h` and `--help` show the command reference.
 
 ## Source layout
@@ -93,7 +106,7 @@ uploaded.
 - `blog.rs` implements post upload, edit, and deletion.
 - `projects.rs` implements interactive project CRUD.
 
-The server exposes public image retrieval at `/media/{uuid}`. Mutations and
+The server exposes public media retrieval at `/media/{uuid}`. Mutations and
 metadata listing remain under authenticated `/api` routes. Post listing and
 retrieval are also available under `/api/posts` and `/api/posts/{id}`. Public
 post URLs use `/posts/{id}/{slug}`; the numeric ID is the stable identity and

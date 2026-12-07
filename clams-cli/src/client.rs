@@ -17,7 +17,7 @@ struct ApiError {
 // END LLM EDIT
 
 #[derive(Debug, Deserialize)]
-pub struct ImageResponse {
+pub struct MediaResponse {
     pub uuid: String,
     #[serde(rename = "originalFilename")]
     pub original_filename: Option<String>,
@@ -152,14 +152,14 @@ impl ApiClient {
         Ok(())
     }
 
-    pub fn upload_image(&self, path: &Path) -> Result<UploadResponse, Box<dyn std::error::Error>> {
-        let format = MediaFormat::from_path(path).ok_or("Unsupported image format")?;
+    pub fn upload_media(&self, path: &Path) -> Result<UploadResponse, Box<dyn std::error::Error>> {
+        let format = MediaFormat::from_path(path).ok_or("Unsupported media format")?;
         let file = File::open(path)?;
         let file_size = file.metadata()?.len();
         let part = multipart::Part::reader_with_length(file, file_size)
             .file_name(
                 path.file_name()
-                    .ok_or("Image has no filename")?
+                    .ok_or("Media file has no filename")?
                     .to_string_lossy()
                     .to_string(),
             )
@@ -182,14 +182,14 @@ impl ApiClient {
         Ok(upload)
     }
 
-    pub fn list_images(&self) -> Result<Vec<ImageResponse>, Box<dyn std::error::Error>> {
+    pub fn list_media(&self) -> Result<Vec<MediaResponse>, Box<dyn std::error::Error>> {
         let response = self
             .request(self.http.get(format!("{}/api/media", self.base_url)))
             .send()?;
         self.json(response)
     }
 
-    pub fn delete_image(&self, uuid: &str) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn delete_media(&self, uuid: &str) -> Result<(), Box<dyn std::error::Error>> {
         let response = self
             .request(
                 self.http

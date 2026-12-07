@@ -1,7 +1,7 @@
 //! Command-line entry point for managing Clams content.
 //!
 //! Disclaimer: Written by an LLM. This file defines the CLI parser, interactive menu,
-//! configuration-update flow, and dispatch for blog, project, and image operations.
+//! configuration-update flow, and dispatch for blog, project, and media operations.
 
 mod blog;
 mod client;
@@ -16,7 +16,7 @@ use dialoguer::{Confirm, Input, Select};
 #[derive(Parser)]
 #[command(
     name = "clams-cli",
-    about = "Manage Clams blog posts, projects, and images"
+    about = "Manage Clams blog posts, projects, and media"
 )]
 struct Cli {
     #[arg(value_name = "BLOG_DIR")]
@@ -35,9 +35,10 @@ enum Command {
         #[command(subcommand)]
         action: ProjectAction,
     },
-    Images {
+    #[command(alias = "images")]
+    Media {
         #[command(subcommand)]
-        action: Option<ImagesAction>,
+        action: Option<MediaAction>,
     },
     Config,
 }
@@ -57,7 +58,7 @@ enum ProjectAction {
 }
 
 #[derive(Subcommand)]
-enum ImagesAction {
+enum MediaAction {
     Upload { path: String },
     UploadDir { directory: String },
     Delete { uuid: String },
@@ -86,13 +87,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ProjectAction::Edit { id } => projects::edit(&client, id)?,
             ProjectAction::Remove { id } => projects::remove(&client, id)?,
         },
-        (_, Some(Command::Images { action })) => match action {
-            Some(ImagesAction::Upload { path }) => upload_image(&client, &path)?,
-            Some(ImagesAction::UploadDir { directory }) => {
-                upload_image_directory(&client, &directory)?
+        (_, Some(Command::Media { action })) => match action {
+            Some(MediaAction::Upload { path }) => upload_media(&client, &path)?,
+            Some(MediaAction::UploadDir { directory }) => {
+                upload_media_directory(&client, &directory)?
             }
-            Some(ImagesAction::Delete { uuid }) => delete_image(&client, &uuid)?,
-            None => print_images(&client)?,
+            Some(MediaAction::Delete { uuid }) => delete_media(&client, &uuid)?,
+            None => print_media(&client)?,
         },
         (_, Some(Command::Config)) => unreachable!("configuration is handled before API setup"),
         (None, None) => interactive_menu(&client, &mut config)?,
@@ -125,15 +126,15 @@ fn update_configuration(config: &mut config::Config) -> Result<(), Box<dyn std::
     Ok(())
 }
 
-fn print_images(client: &client::ApiClient) -> Result<(), Box<dyn std::error::Error>> {
-    for image in client.list_images()? {
+fn print_media(client: &client::ApiClient) -> Result<(), Box<dyn std::error::Error>> {
+    for media in client.list_media()? {
         println!(
             "{}\t{}\t{}\t{}\t/media/{}",
-            image.uuid,
-            image.original_filename.as_deref().unwrap_or("(unnamed)"),
-            image.content_type.as_deref().unwrap_or("(unknown type)"),
-            image.time_uploaded.as_deref().unwrap_or("(unknown time)"),
-            image.uuid
+            media.uuid,
+            media.original_filename.as_deref().unwrap_or("(unnamed)"),
+            media.content_type.as_deref().unwrap_or("(unknown type)"),
+            media.time_uploaded.as_deref().unwrap_or("(unknown time)"),
+            media.uuid
         );
     }
     Ok(())
@@ -146,13 +147,13 @@ fn interactive_menu(
     loop {
         match Select::new()
             .with_prompt("What would you like to manage?")
-            .items(&["Blog posts", "Projects", "Images", "Configuration", "Exit"])
+            .items(&["Blog posts", "Projects", "Media", "Configuration", "Exit"])
             .default(0)
             .interact()?
         {
             0 => blog_menu(client)?,
             1 => project_menu(client)?,
-            2 => images_menu(client)?,
+            2 => media_menu(client)?,
             3 => update_configuration(config)?,
             _ => break,
         }
@@ -208,14 +209,14 @@ fn project_menu(client: &client::ApiClient) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-fn images_menu(client: &client::ApiClient) -> Result<(), Box<dyn std::error::Error>> {
+fn media_menu(client: &client::ApiClient) -> Result<(), Box<dyn std::error::Error>> {
     match Select::new()
-        .with_prompt("Images")
+        .with_prompt("Media")
         .items(&[
-            "Upload image",
-            "Upload image directory",
-            "List images",
-            "Delete image",
+            "Upload media file",
+            "Upload media directory",
+            "List media",
+            "Delete media",
             "Back",
         ])
         .default(0)
@@ -223,33 +224,33 @@ fn images_menu(client: &client::ApiClient) -> Result<(), Box<dyn std::error::Err
     {
         0 => {
             let path = Input::<String>::new()
-                .with_prompt("Image path")
+                .with_prompt("Media file path")
                 .interact_text()?;
-            upload_image(client, &path)?;
+            upload_media(client, &path)?;
         }
         1 => {
             let directory = Input::<String>::new()
-                .with_prompt("Image directory")
+                .with_prompt("Media directory")
                 .interact_text()?;
-            upload_image_directory(client, &directory)?;
+            upload_media_directory(client, &directory)?;
         }
-        2 => print_images(client)?,
+        2 => print_media(client)?,
         3 => {
             let uuid = Input::<String>::new()
-                .with_prompt("Image UUID")
+                .with_prompt("Media UUID")
                 .interact_text()?;
-            delete_image(client, &uuid)?;
+            delete_media(client, &uuid)?;
         }
         _ => {}
     }
     Ok(())
 }
 
-fn upload_image(client: &client::ApiClient, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn upload_media(client: &client::ApiClient, path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let path = std::path::Path::new(path);
-    file_io::validate_image(path)?;
-    let upload = client.upload_image(path)?;
-    println!("Image uploaded successfully.");
+    file_io::validate_media(path)?;
+    let upload = client.upload_media(path)?;
+    println!("Media uploaded successfully.");
     println!("Filename: {}", upload.original_filename);
     println!("UUID: {}", upload.uuid);
     println!(
@@ -264,29 +265,29 @@ fn upload_image(client: &client::ApiClient, path: &str) -> Result<(), Box<dyn st
     Ok(())
 }
 
-fn upload_image_directory(
+fn upload_media_directory(
     client: &client::ApiClient,
     directory: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let images = file_io::collect_images(directory)?;
-    println!("Validated {} image(s). Uploading...", images.len());
+    let media_files = file_io::collect_media(directory)?;
+    println!("Validated {} media file(s). Uploading...", media_files.len());
 
     let mut uploaded = 0;
-    for image in images {
-        upload_image(client, &image.to_string_lossy())?;
+    for media_file in media_files {
+        upload_media(client, &media_file.to_string_lossy())?;
         uploaded += 1;
     }
-    println!("Uploaded {uploaded} image(s).");
+    println!("Uploaded {uploaded} media file(s).");
     Ok(())
 }
 
-fn delete_image(
+fn delete_media(
     client: &client::ApiClient,
     uuid: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !Confirm::new()
         .with_prompt(format!(
-            "Permanently delete image {uuid}? This cannot be undone and referenced images are protected."
+            "Permanently delete media {uuid}? This cannot be undone and referenced media are protected."
         ))
         .default(false)
         .interact()?
@@ -294,7 +295,7 @@ fn delete_image(
         return Ok(());
     }
 
-    client.delete_image(uuid)?;
-    println!("Image deleted.");
+    client.delete_media(uuid)?;
+    println!("Media deleted.");
     Ok(())
 }

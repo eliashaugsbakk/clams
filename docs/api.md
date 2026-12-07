@@ -32,7 +32,7 @@ API errors use this JSON shape:
 
 Browser-facing routes render the site's HTML error page instead. The public
 `/media` routes remain intentionally available without an API token so blog
-images can be embedded in web pages.
+media can be embedded in web pages.
 
 Mutation payload limits are currently:
 
@@ -44,7 +44,7 @@ Mutation payload limits are currently:
 - project `description`: optional, maximum 10,000 characters.
 
 Invalid payloads return `400 Bad Request`; missing resources return `404 Not
-Found`; unsupported image formats return `415 Unsupported Media Type`.
+Found`; unsupported media formats return `415 Unsupported Media Type`.
 
 The server can set `site_url` in `~/.config/clams/clams.properties` to the
 public origin used in generated links:
@@ -140,21 +140,24 @@ Deletes a project.
 
 Returns `204 No Content` when the project exists and is deleted.
 
-## Images
+## Media
 
 ### `POST /api/media`
 
-Uploads a JPEG using a multipart form field named `image`. The server accepts
-images no larger than 2000x2000 pixels. Files larger than 5 MiB are accepted
-but return an `X-Clams-Warning` response header recommending compression.
-Files larger than 20 MiB are rejected with `413 Payload Too Large`.
+Uploads a JPEG or MP4 using a multipart form field named `image`. JPEG files
+must be no larger than 3840 pixels per dimension and 20 MiB; files over 5 MiB
+return an `X-Clams-Warning` header recommending compression. MP4 files are
+limited to 250 MiB. The server verifies the MP4 container signature but does
+not inspect or restrict its codec. Requests larger than 252 MiB are rejected
+with `413 Payload Too Large`; configure Nginx to allow at least this request
+size.
 
 Successful response (`201`):
 
 ```json
 {
-  "uuid": "generated-image-uuid",
-  "url": "/media/generated-image-uuid",
+  "uuid": "generated-media-uuid",
+  "url": "/media/generated-media-uuid",
   "originalFilename": "diagram.jpeg",
   "contentType": "image/jpeg",
   "timeUploaded": "2026-09-10T12:18:25Z"
@@ -162,24 +165,49 @@ Successful response (`201`):
 ```
 
 The upload response includes the public browser URL and the metadata stored for
-the image. `contentType` may be `null` when the multipart client omits it.
+the media. `contentType` is set by the server based on the detected format.
 
 ### `GET /api/media`
 
-Returns image metadata for authenticated image overview and reuse.
+Returns media metadata for authenticated overview and reuse.
 
 ### `DELETE /api/media/{uuid}`
 
-Deletes image metadata and the stored image file when the image is not
-referenced by any stored post. The server returns `409 Conflict` when deletion
-would leave a post with a broken image reference.
+Deletes media metadata and the stored file when it is not referenced by any
+stored post. The server returns `409 Conflict` when deletion would leave a post
+with a broken media reference.
 
 Returns `204 No Content` when the image exists and is deleted.
 
 ### `GET /media/{uuid}`
 
-Returns the JPEG image without requiring an API token. This route is intended
-for Markdown embedded in public blog posts.
+Returns the stored media without requiring an API token. MP4 responses support
+HTTP byte ranges for seeking. The Markdown renderer permits sanitized
+`<figure>` and `<figcaption>` markup for visible media captions. Use HTML for
+the image inside a raw HTML figure block; Markdown image syntax inside that
+block is not parsed as Markdown. Keep image `alt` text separate from the
+visible caption.
+
+```html
+<figure>
+  <video controls playsinline width="640" height="360">
+    <source src="clip.mp4" type="video/mp4">
+    Your browser does not support embedded video.
+  </video>
+  <figcaption>A short description of the video.</figcaption>
+</figure>
+
+<figure>
+  <img src="diagram.jpeg" alt="A diagram showing the system">
+  <figcaption>How the system components connect.</figcaption>
+</figure>
+```
+
+The CLI replaces local media filenames with their uploaded public URLs. The
+server normalizes video `preload` to `metadata`; this asks the browser to fetch
+metadata but is only a hint, not a guarantee of how much data it will request.
+Explicit video dimensions reserve the intended aspect ratio before playback.
+Browser playback still depends on the visitor's support for the MP4's codec.
 
 ## RSS
 

@@ -1,7 +1,7 @@
 //! Blog post upload, edit, and deletion workflows.
 //!
 //! Disclaimer: Written by an LLM. This file prompts for post metadata,
-//! uploads and rewrites local JPEG references, and performs post CRUD calls.
+//! uploads and rewrites local media references, and performs post CRUD calls.
 
 use crate::{
     client::{ApiClient, PostPayload},
@@ -21,8 +21,8 @@ pub fn upload(
     };
     let package = collect_package(dir)?;
     let mut content = fs::read_to_string(&package.markdown_file)?;
-    for image in &package.image_files {
-        let upload = client.upload_image(image)?;
+    for media_file in &package.media_files {
+        let upload = client.upload_media(media_file)?;
         println!(
             "Uploaded {} as {} ({}, {})",
             upload.original_filename,
@@ -30,7 +30,7 @@ pub fn upload(
             upload.content_type.as_deref().unwrap_or("unknown type"),
             upload.time_uploaded
         );
-        let name = image
+        let name = media_file
             .file_name()
             .ok_or("Image has no filename")?
             .to_string_lossy();

@@ -5,6 +5,8 @@ import io.javalin.http.UploadedFile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,10 +32,10 @@ import org.apache.commons.imaging.Imaging;
  */
 // END LLM EDIT
 public class MediaController {
-  // BEGIN LLM EDIT: Add advisory and hard upload-size thresholds for image safety.
+  // BEGIN LLM EDIT: Add per-format upload limits and the JPEG advisory threshold.
   private static final long IMAGE_WARNING_BYTES = 5L * 1024 * 1024;
-  private static final long IMAGE_MAX_BYTES = 20L * 1024 * 1024;
-  private static final long REQUEST_MAX_BYTES = 22L * 1024 * 1024;
+  private static final long REQUEST_MAX_BYTES = MediaFormat.MP4.maxFileSizeBytes()
+      + 2L * 1024 * 1024;
   private static final int UPLOAD_BUFFER_BYTES = 64 * 1024;
   // END LLM EDIT
 
@@ -48,7 +50,7 @@ public class MediaController {
   }
 
   // BEGIN LLM EDIT: Return complete upload metadata for CLI confirmation and image reuse.
-  public record ImageUploadResponse(UUID uuid, String url, String originalFilename,
+  public record MediaUploadResponse(UUID uuid, String url, String originalFilename,
                                     String contentType, String timeUploaded) {
   }
   // END LLM EDIT
@@ -58,7 +60,7 @@ public class MediaController {
     if (contentLength != null) {
       try {
         if (Long.parseLong(contentLength) > REQUEST_MAX_BYTES) {
-          ErrorResponses.payloadTooLarge(ctx, "Image requests must be no larger than 20 MiB.");
+          ErrorResponses.payloadTooLarge(ctx, "Media requests must be no larger than 252 MiB.");
           return;
         }
       } catch (NumberFormatException ignored) {
@@ -68,9 +70,16 @@ public class MediaController {
 
     UploadedFile file = ctx.uploadedFile("image");
     if (file == null) {
-      ErrorResponses.badRequest(ctx, "Missing image file payload.");
+      ErrorResponses.badRequest(ctx, "Missing media file payload.");
       return;
     }
+
+    var fileFormat = MediaFormat.fromFilename(file.filename());
+    if (fileFormat.isEmpty()) {
+      ErrorResponses.unsupportedMediaType(ctx, "Unsupported media format.");
+      return;
+    }
+    MediaFormat format = fileFormat.get();
 
     Path mediaDirectory = Path.of(appConfig.getStorageLocation(), "images");
     try {
@@ -80,29 +89,33 @@ public class MediaController {
         long imageSize;
         try (InputStream input = file.content();
              OutputStream output = Files.newOutputStream(temporaryFile)) {
-          imageSize = copyAtMost(input, output, IMAGE_MAX_BYTES);
+          imageSize = copyAtMost(input, output, format.maxFileSizeBytes());
         }
 
-        if (imageSize > IMAGE_WARNING_BYTES) {
+        if (format == MediaFormat.JPEG && imageSize > IMAGE_WARNING_BYTES) {
           ctx.header("X-Clams-Warning",
               "Image is larger than 5 MiB; consider compressing it when practical.");
         }
 
-        MediaFormat format;
-        try (InputStream imageStream = Files.newInputStream(temporaryFile)) {
-          ImageInfo info = Imaging.getImageInfo(imageStream, file.filename());
-          var detectedFormat = MediaFormat.fromImageFormat(info.getFormat());
+        if (format == MediaFormat.JPEG) {
+          try (InputStream imageStream = Files.newInputStream(temporaryFile)) {
+            ImageInfo info = Imaging.getImageInfo(imageStream, file.filename());
+            var detectedFormat = MediaFormat.fromImageFormat(info.getFormat());
+            if (detectedFormat.isEmpty() || detectedFormat.get() != format) {
+              ErrorResponses.unsupportedMediaType(ctx, "Uploaded file is not a JPEG image.");
+              return;
+            }
 
-          if (detectedFormat.isEmpty()) {
-            ErrorResponses.unsupportedMediaType(ctx, "Unsupported image format.");
-            return;
+            if (!jpegDimensionsWithinLimit(info.getWidth(), info.getHeight())) {
+              ErrorResponses.badRequest(
+                  ctx, "Image dimensions are too large: max allowed "
+                      + MediaFormat.MAX_JPEG_DIMENSION_PIXELS + " pixels per dimension");
+              return;
+            }
           }
-
-          format = detectedFormat.get();
-          if (info.getWidth() > 2000 || info.getHeight() > 2000) {
-            ErrorResponses.badRequest(ctx, "Image dimensions are too large: max allowed 2000x2000");
-            return;
-          }
+        } else if (format == MediaFormat.MP4 && !hasMp4FileTypeBox(temporaryFile)) {
+          ErrorResponses.unsupportedMediaType(ctx, "Uploaded file is not an MP4 container.");
+          return;
         }
 
         // BEGIN LLM EDIT: Use one timestamp for both persisted metadata and the upload response.
@@ -110,8 +123,8 @@ public class MediaController {
         UUID generatedUuid = saveToStorage(temporaryFile, file.filename(), format, uploadedAt);
         // END LLM EDIT
 
-        // BEGIN LLM EDIT: Return the public image route and stored metadata in one response.
-        ctx.status(201).json(new ImageUploadResponse(
+        // BEGIN LLM EDIT: Return the public media route and stored metadata in one response.
+        ctx.status(201).json(new MediaUploadResponse(
             generatedUuid,
             "/media/" + generatedUuid,
             file.filename(),
@@ -122,14 +135,47 @@ public class MediaController {
         Files.deleteIfExists(temporaryFile);
       }
     } catch (PayloadTooLargeException e) {
-      ErrorResponses.payloadTooLarge(ctx, "Images must be no larger than 20 MiB.");
+      ErrorResponses.payloadTooLarge(
+          ctx, "Media file exceeds the " + format.maxFileSizeBytes() / (1024 * 1024) + " MiB limit.");
     } catch (StorageFailureException e) {
-      ErrorResponses.serverError(ctx, "The image could not be stored.");
+      ErrorResponses.serverError(ctx, "The media file could not be stored.");
     } catch (IOException e) {
-      ErrorResponses.serverError(ctx, "The image could not be read.");
+      ErrorResponses.serverError(ctx, "The media file could not be read.");
     } catch (Exception e) {
-      ErrorResponses.badRequest(ctx, "Corrupted or invalid image data.");
+      ErrorResponses.badRequest(ctx, "Corrupted or invalid media file.");
     }
+  }
+
+  static boolean hasMp4FileTypeBox(Path path) throws IOException {
+    long fileSize = Files.size(path);
+    if (fileSize < 16) {
+      return false;
+    }
+
+    try (InputStream input = Files.newInputStream(path)) {
+      byte[] header = input.readNBytes(8);
+      if (header.length != 8
+          || !new String(header, 4, 4, StandardCharsets.US_ASCII).equals("ftyp")) {
+        return false;
+      }
+
+      long boxSize = Integer.toUnsignedLong(ByteBuffer.wrap(header, 0, 4).getInt());
+      if (boxSize == 1) {
+        byte[] extendedSize = input.readNBytes(8);
+        if (extendedSize.length != 8) {
+          return false;
+        }
+        long largeBoxSize = ByteBuffer.wrap(extendedSize).getLong();
+        return largeBoxSize >= 24 && largeBoxSize <= fileSize;
+      }
+
+      return boxSize >= 16 && boxSize <= fileSize;
+    }
+  }
+
+  static boolean jpegDimensionsWithinLimit(int width, int height) {
+    return width <= MediaFormat.MAX_JPEG_DIMENSION_PIXELS
+        && height <= MediaFormat.MAX_JPEG_DIMENSION_PIXELS;
   }
 
   // BEGIN LLM EDIT: Bound upload memory and size while copying the request stream to disk.
@@ -158,11 +204,7 @@ public class MediaController {
     UUID uuid = UUID.randomUUID();
     Path path = Path.of(
         appConfig.getStorageLocation(), "images", uuid + "." + format.fileExtension());
-    try {
-      Files.move(temporaryFile, path, StandardCopyOption.ATOMIC_MOVE);
-    } catch (AtomicMoveNotSupportedException e) {
-      Files.move(temporaryFile, path);
-    }
+    moveFile(temporaryFile, path);
 
     try {
       mediaRepo.addImage(new ImageMetaData(
@@ -191,25 +233,41 @@ public class MediaController {
       return;
     }
 
-    if (mediaRepo.getImage(uuid).isEmpty()) {
-      ErrorResponses.notFound(ctx, "Image not found.");
+    var media = mediaRepo.getImage(uuid);
+    if (media.isEmpty()) {
+      ErrorResponses.notFound(ctx, "Media not found.");
       return;
     }
 
-    MediaFormat format = MediaFormat.JPEG;
+    MediaFormat format;
+    if (media.get().contentType() == null) {
+      format = MediaFormat.JPEG;
+    } else {
+      var storedFormat = MediaFormat.fromMimeType(media.get().contentType());
+      if (storedFormat.isEmpty()) {
+        ErrorResponses.serverError(ctx, "Stored media has an unsupported content type.");
+        return;
+      }
+      format = storedFormat.get();
+    }
+
     Path path = Path.of(
         appConfig.getStorageLocation(), "images", uuid + "." + format.fileExtension());
 
     if (Files.exists(path)) {
-      ctx.contentType(format.mimeType());
-
       try {
-        ctx.result(Files.newInputStream(path));
+        InputStream input = Files.newInputStream(path);
+        if (format.supportsByteRanges()) {
+          ctx.writeSeekableStream(input, format.mimeType(), Files.size(path));
+        } else {
+          ctx.contentType(format.mimeType());
+          ctx.result(input);
+        }
       } catch (IOException e) {
-        ErrorResponses.serverError(ctx, "Error reading image file.");
+        ErrorResponses.serverError(ctx, "Error reading media file.");
       }
     } else {
-      ErrorResponses.notFound(ctx, "Image file missing from storage.");
+      ErrorResponses.notFound(ctx, "Media file missing from storage.");
     }
   }
 
@@ -237,60 +295,96 @@ public class MediaController {
       return;
     }
 
-    // BEGIN LLM EDIT: Refuse deletion when stored posts reference the public image URL.
+    // BEGIN LLM EDIT: Refuse deletion when stored posts reference the public media URL.
     List<String> referencingPosts = postsRepo.findPostTitlesReferencing(uuid.toString());
     if (!referencingPosts.isEmpty()) {
-      ErrorResponses.conflict(ctx, "Image is referenced by post(s): "
+      ErrorResponses.conflict(ctx, "Media is referenced by post(s): "
           + String.join(", ", referencingPosts) + ".");
       return;
     }
     // END LLM EDIT
 
-    Path path = Path.of(
-        appConfig.getStorageLocation(),
-        "images",
-        uuid + "." + MediaFormat.JPEG.fileExtension());
-    if (mediaRepo.getImage(uuid).isEmpty()) {
-      ErrorResponses.notFound(ctx, "Image not found.");
+    var media = mediaRepo.getImage(uuid);
+    if (media.isEmpty()) {
+      ErrorResponses.notFound(ctx, "Media not found.");
       return;
     }
 
-    byte[] imageBytes = null;
-    try {
-      if (Files.exists(path)) {
-        imageBytes = Files.readAllBytes(path);
-        Files.delete(path);
-      }
-    } catch (IOException e) {
-      ErrorResponses.serverError(ctx, "Failed to delete image file from storage.");
-      return;
-    }
-
-    try {
-      if (!mediaRepo.deleteImage(uuid)) {
-        restoreImage(path, imageBytes);
-        ErrorResponses.notFound(ctx, "Image not found.");
+    MediaFormat format;
+    if (media.get().contentType() == null) {
+      format = MediaFormat.JPEG;
+    } else {
+      var storedFormat = MediaFormat.fromMimeType(media.get().contentType());
+      if (storedFormat.isEmpty()) {
+        ErrorResponses.serverError(ctx, "Stored media has an unsupported content type.");
         return;
       }
-    } catch (Exception e) {
-      restoreImage(path, imageBytes);
-      ErrorResponses.serverError(ctx, "Failed to delete image metadata from database.");
+      format = storedFormat.get();
+    }
+
+    Path path = Path.of(
+        appConfig.getStorageLocation(), "images", uuid + "." + format.fileExtension());
+    Path stagedFile = null;
+    try {
+      if (Files.exists(path)) {
+        stagedFile = path.resolveSibling(path.getFileName() + ".deleting-" + UUID.randomUUID());
+        moveFile(path, stagedFile);
+      }
+    } catch (IOException e) {
+      ErrorResponses.serverError(ctx, "Failed to stage media file for deletion.");
+      return;
+    }
+
+    boolean deleted;
+    try {
+      deleted = mediaRepo.deleteImage(uuid);
+    } catch (RuntimeException e) {
+      try {
+        restoreStagedFile(stagedFile, path);
+      } catch (IOException restoreError) {
+        e.addSuppressed(restoreError);
+        ErrorResponses.serverError(ctx, "Media deletion failed and its file could not be restored.");
+        return;
+      }
+      ErrorResponses.serverError(ctx, "Failed to delete media metadata.");
+      return;
+    }
+
+    if (!deleted) {
+      try {
+        restoreStagedFile(stagedFile, path);
+      } catch (IOException e) {
+        ErrorResponses.serverError(ctx, "Media was not deleted and its file could not be restored.");
+        return;
+      }
+      ErrorResponses.notFound(ctx, "Media not found.");
+      return;
+    }
+
+    try {
+      if (stagedFile != null) {
+        Files.delete(stagedFile);
+      }
+    } catch (IOException e) {
+      ErrorResponses.serverError(ctx, "Media metadata was deleted, but its file could not be removed.");
       return;
     }
 
     ctx.status(204);
   }
 
-  // BEGIN LLM EDIT: Restore the file if metadata deletion fails after file removal.
-  private static void restoreImage(Path path, byte[] imageBytes) {
-    if (imageBytes == null) {
-      return;
-    }
+  private static void moveFile(Path source, Path target) throws IOException {
     try {
-      Files.write(path, imageBytes);
-    } catch (IOException ignored) {
-      // The original database record remains, so the failure is surfaced by the API response.
+      Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+    } catch (AtomicMoveNotSupportedException e) {
+      Files.move(source, target);
     }
   }
-  // END LLM EDIT
+
+  private static void restoreStagedFile(Path stagedFile, Path originalFile) throws IOException {
+    if (stagedFile == null || !Files.exists(stagedFile)) {
+      return;
+    }
+    moveFile(stagedFile, originalFile);
+  }
 }

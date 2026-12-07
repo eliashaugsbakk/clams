@@ -9,15 +9,15 @@
 > and content management.
 
 Clams is a small personal blog CMS with a Java/Javalin server and a
-Linux-oriented Rust command-line client. It stores posts, projects, and image
-metadata in SQLite and stores uploaded JPEG files in the configured storage
-directory.
+Linux-oriented Rust command-line client. It stores posts, projects, and media
+metadata in SQLite and stores uploaded JPEG and MP4 files in the configured
+storage directory.
 
 ## Repository layout
 
 - `clams-server/` contains the Java HTTP server and browser-facing pages.
 - `clams-cli/` contains the Rust client for managing posts, projects, and
-  images.
+  media.
 - `docs/api.md` documents the authenticated HTTP API.
 
 ## Build
